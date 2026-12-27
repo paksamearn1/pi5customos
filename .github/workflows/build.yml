@@ -1,0 +1,15 @@
+name: Build Pi TV image
+on: workflow_dispatch
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y build-essential git rsync bc cpio unzip file wget libssl-dev
+      - run: bash build.sh
+      - run: gzip -c ~/pitv/buildroot/output/images/sdcard.img > pitv.img.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pitv-image
+          path: pitv.img.gz
