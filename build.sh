@@ -34,11 +34,62 @@ MUTE cycle mute
 PLAYPAUSE cycle pause
 X
 
+mkdir -p overlay/etc/mpv/scripts
+cat > overlay/etc/mpv/scripts/tv.lua <<'X'
+local SAVE = os.getenv("TV_STATE") or "/var/lib/tv-last"
+local restored, typed, timer = false, "", nil
+
+mp.add_hook("on_load", 50, function()
+  local n = mp.get_property_number("playlist-count", 0)
+  if n < 2 then return end   -- M3U not expanded yet
+  if not restored then
+    restored = true
+    local f = io.open(SAVE)
+    if f then
+      local last = f:read("*l"); f:close()
+      for i = 0, n - 1 do
+        if mp.get_property("playlist/" .. i .. "/filename") == last then
+          if i ~= mp.get_property_number("playlist-pos") then
+            mp.set_property_number("playlist-pos", i)
+            return
+          end
+          break
+        end
+      end
+    end
+  end
+  local f = io.open(SAVE, "w")
+  if f then f:write(mp.get_property("path"), "\n"); f:close() end
+end)
+
+local function go()
+  local c = tonumber(typed); typed = ""
+  if c and c >= 1 and c <= mp.get_property_number("playlist-count", 0) then
+    mp.set_property_number("playlist-pos", c - 1)
+  else
+    mp.osd_message("No channel " .. tostring(c))
+  end
+end
+
+for d = 0, 9 do
+  for _, key in ipairs({tostring(d), "KP" .. d}) do
+    mp.add_forced_key_binding(key, "num-" .. key, function()
+      typed = (typed .. d):sub(-5)
+      mp.osd_message("Channel " .. typed, 2)
+      if timer then timer:kill() end
+      timer = mp.add_timeout(1.5, go)
+    end)
+  end
+end
+X
+
 cat > overlay/etc/init.d/S99tv <<'X'
 #!/bin/sh
 [ "$1" = start ] || exit 0
 (
-  mount -o ro /dev/mmcblk0p1 /boot
+  ROOT=$(sed 's/.*root=\([^ ]*\).*/\1/' /proc/cmdline)
+  case $ROOT in /dev/mmcblk*) BOOTDEV=${ROOT%p2}p1 ;; *) BOOTDEV=${ROOT%2}1 ;; esac
+  mount -o ro $BOOTDEV /boot
   get() { grep -m1 "^$1=" /boot/tv.txt | cut -d= -f2- | tr -d '\r'; }
   SSID=$(get ssid); PASS=$(get password); COUNTRY=$(get country); URL=$(get url)
   printf 'country=%s\nnetwork={\n ssid="%s"\n psk="%s"\n}\n' "$COUNTRY" "$SSID" "$PASS" > /tmp/wpa.conf
@@ -61,6 +112,7 @@ cat > post.sh <<X
 #!/bin/sh
 chmod +x "\$TARGET_DIR/etc/init.d/S99tv"
 cp "$D/tv.txt" "\$BINARIES_DIR/rpi-firmware/tv.txt"
+sed -i 's#root=/dev/mmcblk0p2#root=/dev/sda2#' "\$BINARIES_DIR/rpi-firmware/cmdline.txt"
 X
 chmod +x post.sh
 
