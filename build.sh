@@ -9,6 +9,7 @@ cd "$D"
 
 cat > overlay/etc/mpv/mpv.conf <<'X'
 hwdec=auto-safe
+tls-verify=no
 profile=fast
 cache=yes
 demuxer-max-bytes=64MiB
@@ -95,24 +96,38 @@ cat > overlay/etc/init.d/S99tv <<'X'
   printf 'country=%s\nnetwork={\n ssid="%s"\n psk="%s"\n}\n' "$COUNTRY" "$SSID" "$PASS" > /tmp/wpa.conf
   until ip link show wlan0 >/dev/null 2>&1; do sleep 0.5; done
   wpa_supplicant -B -i wlan0 -c /tmp/wpa.conf
-  udhcpc -b -i wlan0
+  until udhcpc -i wlan0 -n -t 5 -T 2; do sleep 2; done
   until ip route | grep -q default; do sleep 1; done
-  ntpd -q -n -p pool.ntp.org   # correct clock for HTTPS
+  # no clock sync: busybox here has no ntpd
   export XDG_RUNTIME_DIR=/tmp/run; mkdir -p -m 700 $XDG_RUNTIME_DIR
+  CARD=vc4hdmi0
+  grep -qx connected /sys/class/drm/card*-HDMI-A-2/status && CARD=vc4hdmi1
+  sed -i '/^ao=/d; /^audio-device=/d' /etc/mpv/mpv.conf
+  printf 'ao=alsa\naudio-device=alsa/hdmi:CARD=%s,DEV=0\n' $CARD >> /etc/mpv/mpv.conf
   while true; do
-    seatd-launch -- cage -s -- mpv --config-dir=/etc/mpv "$URL"
+    cage -s -- mpv --config-dir=/etc/mpv "$URL"
     sleep 2
   done
 ) >/tmp/tv.log 2>&1 &
+# save the player log to the drive after 90 s, no typing needed
+( sleep 90; mount -o remount,rw /boot; head -c 200000 /tmp/tv.log > /boot/log.txt; sync; mount -o remount,ro /boot ) &
 X
 
 printf 'ssid=YOUR_WIFI\npassword=YOUR_PASSWORD\ncountry=PK\nurl=http://example.com/list.m3u\n' > tv.txt
+
+# overlay needed by newer (D0 chip) Pi 5 boards
+for f in bcm2712d0.dtbo overlay_map.dtb vc4-kms-v3d-pi5.dtbo; do
+  wget -q -O "$f" "https://raw.githubusercontent.com/raspberrypi/firmware/master/boot/overlays/$f"
+done
 
 cat > post.sh <<X
 #!/bin/sh
 chmod +x "\$TARGET_DIR/etc/init.d/S99tv"
 cp "$D/tv.txt" "\$BINARIES_DIR/rpi-firmware/tv.txt"
-sed -i 's#root=/dev/mmcblk0p2#root=/dev/sda2#' "\$BINARIES_DIR/rpi-firmware/cmdline.txt"
+mkdir -p "\$BINARIES_DIR/rpi-firmware/overlays"
+cp "$D/bcm2712d0.dtbo" "$D/overlay_map.dtb" "$D/vc4-kms-v3d-pi5.dtbo" "\$BINARIES_DIR/rpi-firmware/overlays/"
+echo "dtoverlay=vc4-kms-v3d-pi5" >> "\$BINARIES_DIR/rpi-firmware/config.txt"
+sed -i 's#root=/dev/mmcblk0p2#root=/dev/sda2#; 1 s/$/ net.ifnames=0 loglevel=3/' "\$BINARIES_DIR/rpi-firmware/cmdline.txt"
 X
 chmod +x post.sh
 
@@ -135,6 +150,7 @@ BR2_PACKAGE_SEATD_DAEMON=y
 BR2_PACKAGE_WAYLAND=y
 BR2_PACKAGE_CAGE=y
 BR2_PACKAGE_MPV=y
+BR2_PACKAGE_XKEYBOARD_CONFIG=y
 BR2_PACKAGE_LUAJIT=y
 BR2_PACKAGE_ALSA_LIB=y
 BR2_PACKAGE_OPENSSL=y
