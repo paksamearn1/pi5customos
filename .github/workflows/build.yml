@@ -1,15 +1,42 @@
-name: Build Pi TV image
+name: Build image
 on: workflow_dispatch
+
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 350
+    timeout-minutes: 360
+    env:
+      BR2_DL_DIR: /home/runner/br-dl
     steps:
-      - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y build-essential git rsync bc cpio unzip file wget libssl-dev
-      - run: bash build.sh
-      - run: gzip -c ~/pitv/buildroot/output/images/sdcard.img > pitv.img.gz
-      - uses: actions/upload-artifact@v4
+      - uses: actions/checkout@v5
+
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential git wget cpio unzip rsync bc file libncurses-dev python3
+
+      - uses: actions/cache/restore@v5
         with:
-          name: pitv-image
-          path: pitv.img.gz
+          path: /home/runner/br-dl
+          key: br-dl-${{ github.run_id }}
+          restore-keys: br-dl-
+
+      - name: Build
+        run: bash build.sh
+
+      - uses: actions/cache/save@v5
+        if: always()
+        with:
+          path: /home/runner/br-dl
+          key: br-dl-${{ github.run_id }}
+
+      - name: Compress image
+        run: gzip -c "$HOME/pitv/buildroot/output/images/sdcard.img" > sdcard.img.gz
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: pi-tv-image
+          path: sdcard.img.gz
